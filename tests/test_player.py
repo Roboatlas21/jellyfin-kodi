@@ -1,7 +1,11 @@
 from unittest.mock import Mock
 
+import pytest
+import xbmcgui
+
 import jellyfin_kodi.player as player_module
 from jellyfin_kodi.helper import playutils as playutils_module
+from jellyfin_kodi.helper import window
 
 
 def test_audio_stream_indexes_are_stored_for_playback(monkeypatch):
@@ -182,3 +186,103 @@ def test_playback_started_preserves_requested_audio_stream(monkeypatch):
 
     assert item["AudioStreamIndex"] == 4
     player.set_audio_subs.assert_called_once_with(4, None)
+
+
+@pytest.fixture
+def playback_player(monkeypatch):
+    player = player_module.Player()
+    player.played = {}
+
+    properties = {"jellyfin_deviceId": "device"}
+    kodi_window = Mock(
+        getProperty=properties.get,
+        setProperty=properties.__setitem__,
+        clearProperty=lambda key: properties.pop(key, None),
+    )
+    monkeypatch.setattr(xbmcgui, "Window", lambda _: kodi_window)
+    monitor = Mock(abortRequested=lambda: True, waitForAbort=Mock(return_value=True))
+    monkeypatch.setattr(player_module.xbmc, "Monitor", lambda: monitor)
+    monkeypatch.setattr(
+        player_module.xbmc, "executeJSONRPC", lambda _: '{"result": {"volume": 100}}'
+    )
+    server = Mock()
+    server.jellyfin.get_item.return_value = {}
+    monkeypatch.setattr(
+        player_module, "Jellyfin", lambda _: Mock(get_client=lambda: server)
+    )
+
+    return player, server, monitor
+
+
+def test_duplicate_start_does_not_advance_queue(playback_player):
+    player, server, _ = playback_player
+
+    for name in ("trailer", "movie"):
+        item = {"Id": name, "Type": "Video", "PlaybackInfo": {"Path": name}}
+        playutils_module.set_properties(item, "DirectStream", "server")
+
+    for path, item_id in (
+        ("trailer", "trailer"),
+        ("trailer", "trailer"),
+        ("resolved-movie", "movie"),
+    ):
+        player.getPlayingFile = Mock(return_value=path)
+        player.onPlayBackStarted()
+        player.segment_checker.join()
+        assert server.jellyfin.session_playing.call_args.args[0]["ItemId"] == item_id
+
+    assert server.jellyfin.session_playing.call_count == 2
+    assert window("jellyfin_play.json") == []
+
+
+def test_stale_youtube_start_does_not_advance_queue(playback_player):
+    player, server, monitor = playback_player
+    player.getPlayingFile = Mock(return_value="youtube")
+
+    def start_jellyfin_playback(_):
+        # Kodi dispatches these callbacks during the YouTube handler's wait.
+        monitor.waitForAbort.side_effect = None
+        player.onPlayBackStopped()
+        for name in ("collision-course", "mosquito-bowl"):
+            item = {"Id": name, "Type": "Video", "PlaybackInfo": {"Path": name}}
+            playutils_module.set_properties(item, "DirectStream", "server")
+
+        player.getPlayingFile.return_value = "collision-course"
+        player.onPlayBackStarted()
+        return False
+
+    monitor.waitForAbort.side_effect = start_jellyfin_playback
+    player.onPlayBackStarted()
+    player.segment_checker.join()
+
+    reports = server.jellyfin.session_playing.call_args_list
+    assert [call.args[0]["ItemId"] for call in reports] == ["collision-course"]
+    assert [item["Id"] for item in window("jellyfin_play.json")] == ["mosquito-bowl"]
+
+
+@pytest.mark.parametrize("end_callback", ["onPlayBackStopped", "onPlayBackEnded"])
+def test_same_file_replay_retries_failed_cleanup(playback_player, end_callback):
+    player, server, _ = playback_player
+    player.getPlayingFile = lambda: "movie"
+
+    def play(session_id):
+        item = {
+            "Id": "movie",
+            "Type": "Video",
+            "PlaybackInfo": {"Path": "movie", "PlaySessionId": session_id},
+        }
+        playutils_module.set_properties(item, "DirectStream", "server")
+        player.onPlayBackStarted()
+        player.segment_checker.join()
+
+    play("first")
+    server.jellyfin.get_item.side_effect = [RuntimeError("cleanup failed"), {}]
+    with pytest.raises(RuntimeError, match="cleanup failed"):
+        getattr(player, end_callback)()
+
+    play("replay")
+
+    reports = server.jellyfin.session_playing.call_args_list
+    assert [call.args[0]["PlaySessionId"] for call in reports] == ["first", "replay"]
+    assert server.jellyfin.session_stop.call_count == 2
+    assert window("jellyfin_play.json") == []
