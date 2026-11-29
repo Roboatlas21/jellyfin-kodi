@@ -53,8 +53,6 @@ class Player(xbmc.Player):
         First, ensure previous playback terminated correctly in Jellyfin.
         """
 
-        self.stop_playback()
-        self._reset_state(restart=True)
         count = 0
         monitor = xbmc.Monitor()
 
@@ -78,6 +76,12 @@ class Player(xbmc.Player):
 
                 return
 
+        # Kodi can report another start for the file already being tracked.
+        if self.is_playing_file(current_file):
+            return
+
+        self.stop_playback()
+        self._reset_state(restart=True)
         items = window("jellyfin_play.json")
         item = None
 

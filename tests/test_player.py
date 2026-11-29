@@ -1,7 +1,10 @@
 from unittest.mock import Mock
 
+import xbmcgui
+
 import jellyfin_kodi.player as player_module
 from jellyfin_kodi.helper import playutils as playutils_module
+from jellyfin_kodi.helper import window
 
 
 def test_audio_stream_indexes_are_stored_for_playback(monkeypatch):
@@ -182,3 +185,43 @@ def test_playback_started_preserves_requested_audio_stream(monkeypatch):
 
     assert item["AudioStreamIndex"] == 4
     player.set_audio_subs.assert_called_once_with(4, None)
+
+
+def test_duplicate_start_does_not_advance_queue(monkeypatch):
+    player = player_module.Player()
+    player.played = {}
+
+    properties = {"jellyfin_deviceId": "device"}
+    kodi_window = Mock(
+        getProperty=properties.get,
+        setProperty=properties.__setitem__,
+        clearProperty=lambda key: properties.pop(key, None),
+    )
+    monkeypatch.setattr(xbmcgui, "Window", lambda _: kodi_window)
+    monitor = Mock(abortRequested=lambda: True, waitForAbort=lambda _: True)
+    monkeypatch.setattr(player_module.xbmc, "Monitor", lambda: monitor)
+    monkeypatch.setattr(
+        player_module.xbmc, "executeJSONRPC", lambda _: '{"result": {"volume": 100}}'
+    )
+    server = Mock()
+    server.jellyfin.get_item.return_value = {}
+    monkeypatch.setattr(
+        player_module, "Jellyfin", lambda _: Mock(get_client=lambda: server)
+    )
+
+    for name in ("trailer", "movie"):
+        item = {"Id": name, "Type": "Video", "PlaybackInfo": {"Path": name}}
+        playutils_module.set_properties(item, "DirectStream", "server")
+
+    for path, item_id in (
+        ("trailer", "trailer"),
+        ("trailer", "trailer"),
+        ("resolved-movie", "movie"),
+    ):
+        player.getPlayingFile = Mock(return_value=path)
+        player.onPlayBackStarted()
+        player.segment_checker.join()
+        assert server.jellyfin.session_playing.call_args.args[0]["ItemId"] == item_id
+
+    assert server.jellyfin.session_playing.call_count == 2
+    assert window("jellyfin_play.json") == []
