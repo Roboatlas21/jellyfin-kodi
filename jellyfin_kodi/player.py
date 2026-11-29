@@ -70,10 +70,11 @@ class Player(xbmc.Player):
                     count += 1
 
                 if monitor.waitForAbort(1):
+                    self.stop_playback()
                     return
             else:
                 LOG.info("Cancel playback report")
-
+                self.stop_playback()
                 return
 
         # Kodi can report another start for the file already being tracked.
@@ -97,6 +98,10 @@ class Player(xbmc.Player):
                 LOG.info("Could not find jellyfin prop...")
 
                 return
+
+        # Kodi may have moved on while the previous session was stopping.
+        if self.get_playing_file() != current_file:
+            return
 
         for item in items:
             if item["Path"] == current_file:
