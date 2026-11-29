@@ -38,6 +38,15 @@ class Player(xbmc.Player):
         except Exception as error:
             LOG.exception(error)
 
+    def get_original_playing_path(self, playing_file):
+        try:
+            path = self.getPlayingItem().getPath()
+        except (AttributeError, RuntimeError):
+            return None
+        if path and self.get_playing_file() == playing_file:
+            return path
+        return None
+
     def get_file_info(self, file):
         try:
             return self.played[file]
@@ -81,15 +90,7 @@ class Player(xbmc.Player):
         if self.is_playing_file(current_file):
             return
 
-        # Kodi can expose a different path before resolving the playing file.
-        item_path = current_file
-        try:
-            original_path = self.getPlayingItem().getPath()
-        except (AttributeError, RuntimeError):
-            pass
-        else:
-            if original_path and self.get_playing_file() == current_file:
-                item_path = original_path
+        item_path = self.get_original_playing_path(current_file)
 
         items = window("jellyfin_play.json")
         waiting_for_items = not items
@@ -130,11 +131,16 @@ class Player(xbmc.Player):
         if item not in items:
             return
         playing_file = self.get_playing_file()
-        if playing_file != current_file and item["Path"] not in (
-            current_file,
-            item_path,
-        ):
+        if not playing_file:
             return
+        if playing_file != current_file:
+            latest_path = self.get_original_playing_path(playing_file)
+            if not item_path or not latest_path:
+                return
+            if latest_path == item_path:
+                current_file = playing_file
+            elif item["Path"] not in (current_file, item_path):
+                return
         items.remove(item)
         window("jellyfin_play.json", items)
 
