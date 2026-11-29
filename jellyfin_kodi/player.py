@@ -23,6 +23,7 @@ LOG = LazyLogger(__name__)
 class Player(xbmc.Player):
 
     played = {}
+    playback_start_file = None
     up_next = False
     skip_segments = {}
     skip_prompted = set()
@@ -37,15 +38,6 @@ class Player(xbmc.Player):
             return self.getPlayingFile()
         except Exception as error:
             LOG.exception(error)
-
-    def get_original_playing_path(self, playing_file):
-        try:
-            path = self.getPlayingItem().getPath()
-        except (AttributeError, RuntimeError):
-            return None
-        if path and self.get_playing_file() == playing_file:
-            return path
-        return None
 
     def get_file_info(self, file):
         try:
@@ -62,6 +54,15 @@ class Player(xbmc.Player):
         First, ensure previous playback terminated correctly in Jellyfin.
         """
 
+        previous_playback = bool(self.played)
+        file_before_cleanup = self.get_playing_file() if previous_playback else None
+        if file_before_cleanup == self.playback_start_file and self.is_playing_file(
+            file_before_cleanup
+        ):
+            return
+
+        self.stop_playback()
+        self._reset_state(restart=True)
         count = 0
         monitor = xbmc.Monitor()
 
@@ -79,23 +80,14 @@ class Player(xbmc.Player):
                     count += 1
 
                 if monitor.waitForAbort(1):
-                    self.stop_playback()
                     return
             else:
                 LOG.info("Cancel playback report")
-                self.stop_playback()
+
                 return
 
-        # Kodi can report another start for the file already being tracked.
-        if self.is_playing_file(current_file):
-            return
-
-        item_path = self.get_original_playing_path(current_file)
-
         items = window("jellyfin_play.json")
-        waiting_for_items = not items
-        if waiting_for_items:
-            self.stop_playback()
+        item = None
 
         while not items:
 
@@ -112,42 +104,18 @@ class Player(xbmc.Player):
 
         for item in items:
             if item["Path"] == current_file:
+                items.pop(items.index(item))
+
                 break
         else:
-            if self.get_playing_file() == current_file:
-                item = items[0]
-            else:
-                item = next(
-                    (queued for queued in items if queued["Path"] == item_path), None
-                )
+            item = items.pop(0)
 
-        if not waiting_for_items:
-            self.stop_playback()
-        if item is None:
-            return
-
-        # Cleanup may have waited while another playback request changed the queue.
-        items = window("jellyfin_play.json") or []
-        if item not in items:
-            return
-        playing_file = self.get_playing_file()
-        if not playing_file:
-            return
-        if playing_file != current_file:
-            latest_path = self.get_original_playing_path(playing_file)
-            if not item_path or not latest_path:
-                return
-            if latest_path == item_path:
-                current_file = playing_file
-            elif item["Path"] not in (current_file, item_path):
-                return
-        items.remove(item)
         window("jellyfin_play.json", items)
 
-        if playing_file != current_file:
-            return
-
-        self._reset_state(restart=True)
+        # A file reached during cleanup still needs its own start callback.
+        self.playback_start_file = (
+            file_before_cleanup if previous_playback else current_file
+        )
         self.set_item(current_file, item)
         # Detect current audio/subtitle state from Kodi player
         self.detect_audio_subs(item)
