@@ -106,13 +106,19 @@ class Player(xbmc.Player):
             # A stale callback can only claim an exact match.
             item = items[0] if self.get_playing_file() == current_file else None
 
-        if item is not None:
-            items.remove(item)
-            window("jellyfin_play.json", items)
-
         if not waiting_for_items:
             self.stop_playback()
-        if item is None or self.get_playing_file() != current_file:
+        if item is None:
+            return
+
+        # Cleanup may have waited while another playback request changed the queue.
+        items = window("jellyfin_play.json") or []
+        if item not in items:
+            return
+        items.remove(item)
+        window("jellyfin_play.json", items)
+
+        if self.get_playing_file() != current_file:
             return
 
         self._reset_state(restart=True)
