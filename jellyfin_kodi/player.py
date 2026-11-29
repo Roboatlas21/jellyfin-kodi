@@ -53,8 +53,6 @@ class Player(xbmc.Player):
         First, ensure previous playback terminated correctly in Jellyfin.
         """
 
-        self.stop_playback()
-        self._reset_state(restart=True)
         count = 0
         monitor = xbmc.Monitor()
 
@@ -78,8 +76,13 @@ class Player(xbmc.Player):
 
                 return
 
+        # Kodi can report another start for the file already being tracked.
+        if self.is_playing_file(current_file):
+            return
+
+        self.stop_playback()
+        self._reset_state(restart=True)
         items = window("jellyfin_play.json")
-        item = None
 
         while not items:
 
@@ -94,14 +97,15 @@ class Player(xbmc.Player):
 
                 return
 
-        for item in items:
+        for index, item in enumerate(items):
             if item["Path"] == current_file:
-                items.pop(items.index(item))
-
                 break
         else:
-            item = items.pop(0)
+            if any(item.get("RequirePathMatch") for item in items):
+                return
+            index = 0
 
+        item = items.pop(index)
         window("jellyfin_play.json", items)
 
         self.set_item(current_file, item)

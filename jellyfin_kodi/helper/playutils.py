@@ -29,7 +29,7 @@ class Transcode(object):
 #################################################################################################
 
 
-def set_properties(item, method, server_id=None):
+def set_properties(item, method, server_id=None, *, require_path_match=False):
     """Set all properties for playback detection."""
     info = item.get("PlaybackInfo") or {}
 
@@ -39,6 +39,7 @@ def set_properties(item, method, server_id=None):
             "Type": item["Type"],
             "Id": item["Id"],
             "Path": info["Path"],
+            "RequirePathMatch": require_path_match,
             "PlayMethod": method,
             "PlayOption": "Addon" if info.get("PlaySessionId") else "Native",
             "MediaSourceId": info.get("MediaSourceId", item["Id"]),
