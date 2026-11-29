@@ -81,10 +81,10 @@ class Player(xbmc.Player):
         if self.is_playing_file(current_file):
             return
 
-        self.stop_playback()
-        self._reset_state(restart=True)
         items = window("jellyfin_play.json")
-        item = None
+        waiting_for_items = not items
+        if waiting_for_items:
+            self.stop_playback()
 
         while not items:
 
@@ -99,20 +99,23 @@ class Player(xbmc.Player):
 
                 return
 
-        # Kodi may have moved on while the previous session was stopping.
-        if self.get_playing_file() != current_file:
-            return
-
         for item in items:
             if item["Path"] == current_file:
-                items.pop(items.index(item))
-
                 break
         else:
-            item = items.pop(0)
+            # A stale callback can only claim an exact match.
+            item = items[0] if self.get_playing_file() == current_file else None
 
-        window("jellyfin_play.json", items)
+        if item is not None:
+            items.remove(item)
+            window("jellyfin_play.json", items)
 
+        if not waiting_for_items:
+            self.stop_playback()
+        if item is None or self.get_playing_file() != current_file:
+            return
+
+        self._reset_state(restart=True)
         self.set_item(current_file, item)
         # Detect current audio/subtitle state from Kodi player
         self.detect_audio_subs(item)
