@@ -81,6 +81,16 @@ class Player(xbmc.Player):
         if self.is_playing_file(current_file):
             return
 
+        # Kodi can expose a different path before resolving the playing file.
+        item_path = current_file
+        try:
+            original_path = self.getPlayingItem().getPath()
+        except (AttributeError, RuntimeError):
+            pass
+        else:
+            if original_path and self.get_playing_file() == current_file:
+                item_path = original_path
+
         items = window("jellyfin_play.json")
         waiting_for_items = not items
         if waiting_for_items:
@@ -103,8 +113,12 @@ class Player(xbmc.Player):
             if item["Path"] == current_file:
                 break
         else:
-            # A stale callback can only claim an exact match.
-            item = items[0] if self.get_playing_file() == current_file else None
+            if self.get_playing_file() == current_file:
+                item = items[0]
+            else:
+                item = next(
+                    (queued for queued in items if queued["Path"] == item_path), None
+                )
 
         if not waiting_for_items:
             self.stop_playback()
@@ -115,10 +129,16 @@ class Player(xbmc.Player):
         items = window("jellyfin_play.json") or []
         if item not in items:
             return
+        playing_file = self.get_playing_file()
+        if playing_file != current_file and item["Path"] not in (
+            current_file,
+            item_path,
+        ):
+            return
         items.remove(item)
         window("jellyfin_play.json", items)
 
-        if self.get_playing_file() != current_file:
+        if playing_file != current_file:
             return
 
         self._reset_state(restart=True)
