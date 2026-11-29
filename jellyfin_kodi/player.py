@@ -66,54 +66,15 @@ class Player(xbmc.Player):
         start_token = self._start_token = object()
         self.stop_playback()
         self._reset_state(restart=True)
-        count = 0
         monitor = xbmc.Monitor()
 
-        try:
-            current_file = self.getPlayingFile()
+        current_file = self._wait_for_playing_file(monitor, start_token)
+        if current_file is None:
+            return
 
-        except Exception:
-
-            while count < 5:
-                try:
-                    current_file = self.getPlayingFile()
-                    count = 0
-                    break
-                except Exception:
-                    count += 1
-
-                if monitor.waitForAbort(1) or self._start_token is not start_token:
-                    return
-            else:
-                LOG.info("Cancel playback report")
-
-                return
-
-        items = window("jellyfin_play.json")
-        item = None
-
-        while not items:
-
-            if monitor.waitForAbort(2) or self._start_token is not start_token:
-                return
-
-            items = window("jellyfin_play.json")
-            count += 1
-
-            if count == 20:
-                LOG.info("Could not find jellyfin prop...")
-
-                return
-
-        for item in items:
-            if item["Path"] == current_file:
-                items.pop(items.index(item))
-
-                break
-        else:
-            item = items.pop(0)
-
-        window("jellyfin_play.json", items)
+        item = self._take_playback_item(current_file, monitor, start_token)
+        if item is None:
+            return
 
         # A file reached during cleanup still needs its own start callback.
         self.playback_start_file = (
@@ -156,6 +117,51 @@ class Player(xbmc.Player):
 
         if item["PlayOption"] == "Addon":
             self.set_audio_subs(item["AudioStreamIndex"], item["SubtitleStreamIndex"])
+
+    def _wait_for_playing_file(self, monitor, start_token):
+        count = 0
+        try:
+            current_file = self.getPlayingFile()
+        except Exception:
+            while count < 5:
+                try:
+                    current_file = self.getPlayingFile()
+                    break
+                except Exception:
+                    count += 1
+
+                if monitor.waitForAbort(1) or self._start_token is not start_token:
+                    return None
+            else:
+                LOG.info("Cancel playback report")
+                return None
+
+        return current_file
+
+    def _take_playback_item(self, current_file, monitor, start_token):
+        items = window("jellyfin_play.json")
+        count = 0
+
+        while not items:
+            if monitor.waitForAbort(2) or self._start_token is not start_token:
+                return None
+
+            items = window("jellyfin_play.json")
+            count += 1
+
+            if count == 20:
+                LOG.info("Could not find jellyfin prop...")
+                return None
+
+        for item in items:
+            if item["Path"] == current_file:
+                items.pop(items.index(item))
+                break
+        else:
+            item = items.pop(0)
+
+        window("jellyfin_play.json", items)
+        return item
 
     def set_item(self, file, item):
         """Set playback information."""
