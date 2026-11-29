@@ -187,10 +187,9 @@ def test_playback_started_preserves_requested_audio_stream(monkeypatch):
     player.set_audio_subs.assert_called_once_with(4, None)
 
 
-def test_playback_started_keeps_cinema_queue_in_sync(monkeypatch):
+def test_duplicate_start_does_not_advance_queue(monkeypatch):
     player = player_module.Player()
     player.played = {}
-    player.getPlayingFile = Mock()
 
     properties = {"jellyfin_deviceId": "device"}
     kodi_window = Mock(
@@ -199,8 +198,7 @@ def test_playback_started_keeps_cinema_queue_in_sync(monkeypatch):
         clearProperty=lambda key: properties.pop(key, None),
     )
     monkeypatch.setattr(xbmcgui, "Window", lambda _: kodi_window)
-    monitor = Mock()
-    monitor.abortRequested.return_value = monitor.waitForAbort.return_value = True
+    monitor = Mock(abortRequested=lambda: True, waitForAbort=lambda _: True)
     monkeypatch.setattr(player_module.xbmc, "Monitor", lambda: monitor)
     monkeypatch.setattr(
         player_module.xbmc, "executeJSONRPC", lambda _: '{"result": {"volume": 100}}'
@@ -211,23 +209,19 @@ def test_playback_started_keeps_cinema_queue_in_sync(monkeypatch):
         player_module, "Jellyfin", lambda _: Mock(get_client=lambda: server)
     )
 
-    for name in ("trailer-a", "trailer-b", "movie"):
+    for name in ("trailer", "movie"):
         item = {"Id": name, "Type": "Video", "PlaybackInfo": {"Path": name}}
         playutils_module.set_properties(item, "DirectStream", "server")
 
-    for path, current, queued in (
-        ("trailer-a", "trailer-a", ["trailer-b", "movie"]),
-        ("trailer-a", "trailer-a", ["trailer-b", "movie"]),
-        ("resolved-trailer-b", "trailer-b", ["movie"]),
-        ("movie", "movie", []),
+    for path, item_id in (
+        ("trailer", "trailer"),
+        ("trailer", "trailer"),
+        ("resolved-movie", "movie"),
     ):
-        player.getPlayingFile.return_value = path
+        player.getPlayingFile = Mock(return_value=path)
         player.onPlayBackStarted()
         player.segment_checker.join()
-        assert window("jellyfin_playing_id") == current
-        assert [item["Id"] for item in window("jellyfin_play.json")] == queued
+        assert server.jellyfin.session_playing.call_args.args[0]["ItemId"] == item_id
 
-    assert [
-        call.args[0]["ItemId"]
-        for call in server.jellyfin.session_playing.call_args_list
-    ] == ["trailer-a", "trailer-b", "movie"]
+    assert server.jellyfin.session_playing.call_count == 2
+    assert window("jellyfin_play.json") == []

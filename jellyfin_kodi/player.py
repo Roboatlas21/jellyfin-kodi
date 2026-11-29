@@ -23,6 +23,7 @@ LOG = LazyLogger(__name__)
 class Player(xbmc.Player):
 
     played = {}
+    playback_start_file = None
     up_next = False
     skip_segments = {}
     skip_prompted = set()
@@ -53,6 +54,15 @@ class Player(xbmc.Player):
         First, ensure previous playback terminated correctly in Jellyfin.
         """
 
+        previous_playback = bool(self.played)
+        file_before_cleanup = self.get_playing_file() if previous_playback else None
+        if file_before_cleanup == self.playback_start_file and self.is_playing_file(
+            file_before_cleanup
+        ):
+            return
+
+        self.stop_playback()
+        self._reset_state(restart=True)
         count = 0
         monitor = xbmc.Monitor()
 
@@ -76,12 +86,6 @@ class Player(xbmc.Player):
 
                 return
 
-        # Kodi can report another start for the file already being tracked.
-        if self.is_playing_file(current_file):
-            return
-
-        self.stop_playback()
-        self._reset_state(restart=True)
         items = window("jellyfin_play.json")
         item = None
 
@@ -108,6 +112,10 @@ class Player(xbmc.Player):
 
         window("jellyfin_play.json", items)
 
+        # A file reached during cleanup still needs its own start callback.
+        self.playback_start_file = (
+            file_before_cleanup if previous_playback else current_file
+        )
         self.set_item(current_file, item)
         # Detect current audio/subtitle state from Kodi player
         self.detect_audio_subs(item)
