@@ -83,6 +83,7 @@ class Player(xbmc.Player):
         self.stop_playback()
         self._reset_state(restart=True)
         items = window("jellyfin_play.json")
+        item = None
 
         while not items:
 
@@ -97,15 +98,14 @@ class Player(xbmc.Player):
 
                 return
 
-        for index, item in enumerate(items):
+        for item in items:
             if item["Path"] == current_file:
+                items.pop(items.index(item))
+
                 break
         else:
-            if any(item.get("RequirePathMatch") for item in items):
-                return
-            index = 0
+            item = items.pop(0)
 
-        item = items.pop(index)
         window("jellyfin_play.json", items)
 
         self.set_item(current_file, item)

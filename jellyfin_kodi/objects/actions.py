@@ -111,12 +111,7 @@ class Actions(object):
             self._set_intros(item)
 
         self.set_listitem(item, listitem, db_id, None)
-        playutils.set_properties(
-            item,
-            item["PlaybackInfo"]["Method"],
-            self.server_id,
-            require_path_match=bool(self.stack),
-        )
+        playutils.set_properties(item, item["PlaybackInfo"]["Method"], self.server_id)
         self.stack.append([item["PlaybackInfo"]["Path"], listitem])
 
         if item.get("PartCount"):
@@ -150,10 +145,7 @@ class Actions(object):
                     self.set_listitem(intro, listitem, intro=True)
                     listitem.setPath(intro["PlaybackInfo"]["Path"])
                     playutils.set_properties(
-                        intro,
-                        intro["PlaybackInfo"]["Method"],
-                        self.server_id,
-                        require_path_match=True,
+                        intro, intro["PlaybackInfo"]["Method"], self.server_id
                     )
 
                     self.stack.append([intro["PlaybackInfo"]["Path"], listitem])

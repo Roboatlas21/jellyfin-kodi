@@ -1,6 +1,5 @@
 from unittest.mock import Mock
 
-import pytest
 import xbmcgui
 
 import jellyfin_kodi.player as player_module
@@ -123,8 +122,7 @@ def test_set_audio_stream_maps_jellyfin_index_to_kodi_ordinal():
     player.setAudioStream.assert_called_once_with(1)
 
 
-@pytest.mark.parametrize("playing_file", ["movie", "resolved-movie"])
-def test_playback_started_preserves_requested_audio_stream(monkeypatch, playing_file):
+def test_playback_started_preserves_requested_audio_stream(monkeypatch):
     # Kodi may not report the current audio stream
     # immediately after playback starts. Preserve
     # the requested stream while detecting it.
@@ -151,7 +149,7 @@ def test_playback_started_preserves_requested_audio_stream(monkeypatch, playing_
 
     player.stop_playback = Mock()
     player._reset_state = Mock()
-    player.getPlayingFile = Mock(return_value=playing_file)
+    player.getPlayingFile = Mock(return_value="movie")
     player.set_item = Mock()
     player.set_audio_subs = Mock()
     player.getAvailableSubtitleStreams = lambda: []
@@ -215,15 +213,12 @@ def test_playback_started_keeps_cinema_queue_in_sync(monkeypatch):
 
     for name in ("trailer-a", "trailer-b", "movie"):
         item = {"Id": name, "Type": "Video", "PlaybackInfo": {"Path": name}}
-        playutils_module.set_properties(
-            item, "DirectStream", "server", require_path_match=True
-        )
+        playutils_module.set_properties(item, "DirectStream", "server")
 
     for path, current, queued in (
         ("trailer-a", "trailer-a", ["trailer-b", "movie"]),
         ("trailer-a", "trailer-a", ["trailer-b", "movie"]),
-        ("trailer-b", "trailer-b", ["movie"]),
-        ("unmatched", None, ["movie"]),
+        ("resolved-trailer-b", "trailer-b", ["movie"]),
         ("movie", "movie", []),
     ):
         player.getPlayingFile.return_value = path
