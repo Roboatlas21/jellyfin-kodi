@@ -1,0 +1,66 @@
+name: CodeQL preflight
+
+on:
+  push:
+    branches:
+      - ci/playback-v2-preflight
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4.39.0
+        with:
+          languages: 'python'
+          queries: +security-and-quality
+
+      - name: Set up Python
+        uses: actions/setup-python@v7.0.0
+        with:
+          python-version: 3.14
+
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@v4.39.0
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v4.39.0
+        with:
+          upload: never
+          output: codeql-results
+
+      - name: Summarize CodeQL results
+        shell: python
+        run: |
+          import collections
+          import json
+          import os
+          from pathlib import Path
+
+          artifacts = sorted(Path("codeql-results").glob("*.sarif"))
+          if not artifacts:
+              raise SystemExit("CodeQL produced no SARIF output.")
+          counts = collections.Counter()
+          for artifact in artifacts:
+              data = json.loads(artifact.read_text(encoding="utf-8"))
+              for run in data["runs"]:
+                  counts.update(result["ruleId"] for result in run.get("results", []))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print(f"CodeQL produced {sum(counts.values())} results.", file=summary)
+              for rule, count in sorted(counts.items()):
+                  print(f"- `{rule}` — {count}", file=summary)
+
+      - name: Publish CodeQL results
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: codeql-results
+          path: codeql-results/*.sarif
+          if-no-files-found: error
+          retention-days: 14

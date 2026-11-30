@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - master
+      - ci/playback-v2-preflight
   pull_request:
     branches:
       - master
