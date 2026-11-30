@@ -187,9 +187,11 @@ def test_playback_started_preserves_requested_audio_stream(monkeypatch):
     player.set_audio_subs.assert_called_once_with(4, None)
 
 
-def test_duplicate_start_does_not_advance_queue(monkeypatch):
+def test_stale_youtube_start_does_not_advance_queue(monkeypatch):
     player = player_module.Player()
     player.played = {}
+    player.getPlayingFile = Mock(return_value="youtube")
+    player._reset_segment_checker = Mock()
 
     properties = {"jellyfin_deviceId": "device"}
     kodi_window = Mock(
@@ -198,30 +200,29 @@ def test_duplicate_start_does_not_advance_queue(monkeypatch):
         clearProperty=lambda key: properties.pop(key, None),
     )
     monkeypatch.setattr(xbmcgui, "Window", lambda _: kodi_window)
-    monitor = Mock(abortRequested=lambda: True, waitForAbort=lambda _: True)
+    monitor = Mock(waitForAbort=Mock(return_value=True))
     monkeypatch.setattr(player_module.xbmc, "Monitor", lambda: monitor)
     monkeypatch.setattr(
         player_module.xbmc, "executeJSONRPC", lambda _: '{"result": {"volume": 100}}'
     )
-    server = Mock()
-    server.jellyfin.get_item.return_value = {}
-    monkeypatch.setattr(
-        player_module, "Jellyfin", lambda _: Mock(get_client=lambda: server)
-    )
+    jellyfin = Mock()
+    monkeypatch.setattr(player_module, "Jellyfin", lambda _: jellyfin)
 
-    for name in ("trailer", "movie"):
-        item = {"Id": name, "Type": "Video", "PlaybackInfo": {"Path": name}}
-        playutils_module.set_properties(item, "DirectStream", "server")
+    def start_jellyfin_playback(_):
+        # Kodi dispatches these callbacks during the YouTube handler's wait.
+        monitor.waitForAbort.side_effect = None
+        player.onPlayBackStopped()
+        for name in ("collision-course", "mosquito-bowl"):
+            item = {"Id": name, "Type": "Video", "PlaybackInfo": {"Path": name}}
+            playutils_module.set_properties(item, "DirectStream", "server")
 
-    for path, item_id in (
-        ("trailer", "trailer"),
-        ("trailer", "trailer"),
-        ("resolved-movie", "movie"),
-    ):
-        player.getPlayingFile = Mock(return_value=path)
+        player.getPlayingFile.return_value = "collision-course"
         player.onPlayBackStarted()
-        player.segment_checker.join()
-        assert server.jellyfin.session_playing.call_args.args[0]["ItemId"] == item_id
+        return False
 
-    assert server.jellyfin.session_playing.call_count == 2
-    assert window("jellyfin_play.json") == []
+    monitor.waitForAbort.side_effect = start_jellyfin_playback
+    player.onPlayBackStarted()
+
+    reports = jellyfin.get_client.return_value.jellyfin.session_playing.call_args_list
+    assert [call.args[0]["ItemId"] for call in reports] == ["collision-course"]
+    assert [item["Id"] for item in window("jellyfin_play.json")] == ["mosquito-bowl"]
