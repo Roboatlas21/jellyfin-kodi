@@ -5,6 +5,8 @@ on:
     branches:
       - master
       - ci/playback-v2-preflight
+    paths:
+      - '**/*.py'
   pull_request:
     branches:
       - master
